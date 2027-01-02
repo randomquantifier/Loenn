@@ -26,9 +26,10 @@ local utils = require("utils")
 local cursorUtils = require("utils.cursor")
 local keyboardHelper = require("utils.keyboard")
 local loadedState = require("loaded_state")
-local roomEditor = require("ui.room_editor")
-local sceneHandler = require("scene_handler")
-local mapItemUtils = require("map_item_utils")
+local roomActions = {}
+roomActions.roomEditor = require("ui.room_editor")
+roomActions.sceneHandler = require("scene_handler")
+roomActions.mapItemUtils = require("map_item_utils")
 local namePreviewFocus = require("ui.name_preview_focus")
 local subLayers = require("sub_layers")
 local history = require("history")
@@ -968,9 +969,11 @@ local function materialSortFunction(lhs, rhs)
     return lhsText < rhsText
 end
 
+local query = {}
+
 -- Returns every occurrence, including overlapping ones: a later search term may only reuse the
 -- same text if another distinct occurrence is available.
-local function getTextOccurrences(text, search, caseSensitive)
+function query.getTextOccurrences(text, search, caseSensitive)
     if not text or text == "" or not search or search == "" then
         return {}
     end
@@ -997,7 +1000,7 @@ local function getTextOccurrences(text, search, caseSensitive)
     return occurrences
 end
 
-local function overlapsUsedText(occurrence, used)
+function query.overlapsUsedText(occurrence, used)
     for _, range in ipairs(used) do
         if occurrence.first <= range.last and occurrence.last >= range.first then
             return true
@@ -1009,7 +1012,7 @@ end
 
 -- TODO - Config for text vs textNoMods?
 -- TODO - Score checks could potentially be cached, for mod names there is a lot of redundant checks
-local function getMaterialScore(item, searchParts, caseSensitive, fuzzy)
+function query.getMaterialScore(item, searchParts, caseSensitive, fuzzy)
     -- Always match with empty search
     if #searchParts == 0 then
         return math.huge
@@ -1071,11 +1074,11 @@ local function getMaterialScore(item, searchParts, caseSensitive, fuzzy)
                     local baseScore = textSearching.searchScore(candidate.text, search, candidate.caseSensitive, false)
 
                     if baseScore then
-                        local occurrences = getTextOccurrences(candidate.text, search, candidate.caseSensitive)
+                        local occurrences = query.getTextOccurrences(candidate.text, search, candidate.caseSensitive)
                         local used = usedRanges[textIndex]
 
                         for _, occurrence in ipairs(occurrences) do
-                            if not overlapsUsedText(occurrence, used) then
+                            if not query.overlapsUsedText(occurrence, used) then
                                 local score = baseScore - (occurrence.first - occurrences[1].first)
 
                                 if not partScore or score > partScore then
@@ -1130,7 +1133,7 @@ local function getMaterialScore(item, searchParts, caseSensitive, fuzzy)
     return totalScore
 end
 
-local function matchesExactSearchAlias(item, search)
+function query.matchesExactSearchAlias(item, search)
     local normalizedSearch = string.lower((string.gsub(search, "%s+", "")))
 
     if normalizedSearch == "" then
@@ -1150,7 +1153,7 @@ local function matchesExactSearchAlias(item, search)
     return false
 end
 
-local function prepareMaterialSearch(search)
+function query.prepareMaterialSearch(search)
     local parts = {}
     local searchStringParts = search:split("|")()
 
@@ -1245,7 +1248,7 @@ local function getThemeListHeaderColor(indent)
     }
 end
 
-local function parseAttributeFilterValue(value)
+function query.parseAttributeFilterValue(value)
     value = value:match("^%s*(.-)%s*$")
 
     local lower = value:lower()
@@ -1266,7 +1269,7 @@ local function parseAttributeFilterValue(value)
     }
 end
 
-local function attributeValueMatches(actual, expected)
+function query.attributeValueMatches(actual, expected)
     if actual == nil then
         return false
     end
@@ -1308,7 +1311,7 @@ local function getItemSearchAttributes(item)
     end
 end
 
-local function getMatchingInstances(attributes, filters)
+function query.getMatchingInstances(attributes, filters)
     local matches = {}
 
     for _, instance in ipairs(attributes) do
@@ -1316,7 +1319,7 @@ local function getMatchingInstances(attributes, filters)
         local ok = true
 
         for _, filter in ipairs(filters) do
-            if not attributeValueMatches(values[filter.key], filter.expected) then
+            if not query.attributeValueMatches(values[filter.key], filter.expected) then
                 ok = false
                 break
             end
@@ -1330,7 +1333,7 @@ local function getMatchingInstances(attributes, filters)
     return matches
 end
 
-local function splitAttributeFilters(parts)
+function query.splitAttributeFilters(parts)
     -- `field:value` terms become filters only for materials that carry searchAttributes (the
     -- debug entity/trigger lists). Other lists keep the old colon-as-text behaviour.
     local filters = {}
@@ -1347,7 +1350,7 @@ local function splitAttributeFilters(parts)
         if key and key ~= "" then
             filters[#filters + 1] = {
                 key = key:lower(),
-                expected = parseAttributeFilterValue(value)
+                expected = query.parseAttributeFilterValue(value)
             }
             hasFilters = true
 
@@ -1359,7 +1362,7 @@ local function splitAttributeFilters(parts)
     return filters, nameParts, hasFilters
 end
 
-local function itemMatchesAttributeFilters(item, filters)
+function query.itemMatchesAttributeFilters(item, filters)
     for _, filter in ipairs(filters) do
         local actual
 
@@ -1370,7 +1373,7 @@ local function itemMatchesAttributeFilters(item, filters)
             end
         end
 
-        if not attributeValueMatches(actual, filter.expected) then
+        if not query.attributeValueMatches(actual, filter.expected) then
             return false
         end
     end
@@ -1393,7 +1396,7 @@ local function setDebugAttributeFilter(filters)
 
     if filters and #filters > 0 then
         debugTool.setAttributeFilter(function(item)
-            return itemMatchesAttributeFilters(item, filters)
+            return query.itemMatchesAttributeFilters(item, filters)
         end)
 
     else
@@ -1429,13 +1432,13 @@ local function filterMaterialItems(items, search, options)
         search = string.sub(search, 2)
     end
 
-    local parts = prepareMaterialSearch(search)
+    local parts = query.prepareMaterialSearch(search)
 
     if #parts == 0 then
         return items
     end
 
-    local attributeFilters, nameParts, hasAttributeFilters = splitAttributeFilters(parts)
+    local attributeFilters, nameParts, hasAttributeFilters = query.splitAttributeFilters(parts)
     setDebugAttributeFilter(hasAttributeFilters and attributeFilters or nil)
 
     local hasModSearch = false
@@ -1465,7 +1468,7 @@ local function filterMaterialItems(items, search, options)
                 local attributes = getItemSearchAttributes(item)
 
                 if attributes then
-                    if #getMatchingInstances(attributes, attributeFilters) > 0 then
+                    if #query.getMatchingInstances(attributes, attributeFilters) > 0 then
                         itemParts = nameParts
                     else
                         itemParts = nil
@@ -1483,14 +1486,14 @@ local function filterMaterialItems(items, search, options)
             end
 
             if itemParts then
-                score = getMaterialScore(item, itemParts, caseSensitive, fuzzy)
+                score = query.getMaterialScore(item, itemParts, caseSensitive, fuzzy)
             end
 
             if score then
                 item._filterScore = score
                 keep[item] = true
 
-                if not hasModSearch and not hasAttributeFilters and matchesExactSearchAlias(item, search) then
+                if not hasModSearch and not hasAttributeFilters and query.matchesExactSearchAlias(item, search) then
                     exactMatches[item] = true
                 end
 
@@ -5968,16 +5971,16 @@ function toolWindow.getWindow()
         end
 
         if action == "edit" then
-            roomEditor.editExistingRoom(nil, room)
+            roomActions.roomEditor.editExistingRoom(nil, room)
 
         elseif action == "delete" then
             local bypassPrompt = keyboardHelper.modifierHeld(configs.ui.hotkeys.bypassDangerousActionWarningModifier)
 
             if bypassPrompt then
-                mapItemUtils.deleteItem(loadedState.map, room)
+                roomActions.mapItemUtils.deleteItem(loadedState.map, room)
 
             else
-                sceneHandler.sendEvent("editorRoomDelete", loadedState.map, room)
+                roomActions.sceneHandler.sendEvent("editorRoomDelete", loadedState.map, room)
             end
         end
     end
@@ -6036,9 +6039,9 @@ function toolWindow.getWindow()
         dataToElement = materialDataToElement,
         sortingFunction = materialSortFunction,
         filterItems = filterMaterialItems,
-        searchScore = getMaterialScore,
+        searchScore = query.getMaterialScore,
         searchRawItem = true,
-        searchPreprocessor = prepareMaterialSearch,
+        searchPreprocessor = query.prepareMaterialSearch,
         sort = true
     }
 
